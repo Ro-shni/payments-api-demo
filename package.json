@@ -1,0 +1,12 @@
+{
+  "name": "payments-api-demo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Synthetic payments service for the Antibody demo (Codegeist 2026).",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test"
+  }
+}

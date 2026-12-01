@@ -1,0 +1,52 @@
+# Deploys main to "production" after a human approves the `production` environment,
+# then tells Antibody which Jira keys shipped. The deploy itself is simulated: this is a demo.
+name: deploy
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: npm test
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Deploy (simulated)
+        run: echo "Deploying payments-api ${GITHUB_SHA::7} to production"
+
+      - name: Tell Antibody what shipped
+        env:
+          PREV_SHA: ${{ github.event.before }}
+          WEBHOOK_URL: ${{ secrets.ANTIBODY_WEBHOOK_URL }}
+          WEBHOOK_SECRET: ${{ secrets.ANTIBODY_WEBHOOK_SECRET }}
+        run: |
+          if git cat-file -e "${PREV_SHA}^{commit}" 2>/dev/null; then range="${PREV_SHA}..${GITHUB_SHA}"; else range="${GITHUB_SHA}"; fi
+          keys=$(git log --format='%s %b' "$range" | grep -oE '[A-Z][A-Z0-9_]+-[0-9]+' | sort -u | jq -R . | jq -s .)
+          echo "Jira keys in this release: $keys"
+          jq -n --arg svc "payments-api" --arg ver "${GITHUB_SHA::7}" --arg at "$(date -u +%FT%TZ)" \
+                --arg repo "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" --arg sha "$GITHUB_SHA" --argjson keys "$keys" \
+            '{kind:"deploy", service:$svc, version:$ver, deployedAt:$at, repository:$repo, commitShas:[$sha], issueKeys:$keys}' \
+          | curl -sS --fail -X POST "$WEBHOOK_URL" \
+              -H "Authorization: Bearer $WEBHOOK_SECRET" -H "Content-Type: application/json" --data @-

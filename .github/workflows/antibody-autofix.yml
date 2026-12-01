@@ -1,0 +1,61 @@
+# .github/workflows/antibody-autofix.yml  (put this in the SERVICE repo, e.g. payments-api)
+# Claude Code writes the fix for an Antibody fix ticket and opens a PR. A human approves.
+# Triggered by Jira Automation (repository_dispatch) or by hand (workflow_dispatch).
+name: antibody-autofix
+on:
+  repository_dispatch:
+    types: [antibody-autofix]
+  workflow_dispatch:
+    inputs:
+      issue_key: { description: 'Jira fix ticket key, e.g. ANTIBODY-8', required: true }
+      summary: { description: 'Fix summary', required: true }
+      brief: { description: 'Fix brief from Antibody (ticket description)', required: false }
+
+permissions:
+  contents: write
+  pull-requests: write
+  id-token: write   # lets the Claude GitHub App issue the token, so the PR it opens triggers CI
+
+concurrency:
+  group: antibody-autofix-${{ github.event.client_payload.issue_key || inputs.issue_key }}
+  cancel-in-progress: false
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ISSUE_KEY: ${{ github.event.client_payload.issue_key || inputs.issue_key }}
+      SUMMARY: ${{ github.event.client_payload.summary || inputs.summary }}
+      BRIEF: ${{ github.event.client_payload.brief || inputs.brief }}
+    steps:
+      - name: Validate ticket key
+        run: |
+          [[ "$ISSUE_KEY" =~ ^[A-Z][A-Z0-9_]+-[0-9]+$ ]] || { echo "bad issue key"; exit 1; }
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Claude Code writes the fix and opens a PR
+        uses: anthropics/claude-code-action@f3b070c88125d33dbae5653df5f143101d4ea9dc # v1.0.276
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_args: >-
+            --max-turns 40
+            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(git checkout:*),Bash(git switch:*),Bash(git add:*),Bash(git commit:*),Bash(git push:*),Bash(git status),Bash(git diff:*),Bash(npm test:*),Bash(npm ci),Bash(gh pr create:*)"
+          prompt: |
+            You are fixing a production reliability issue tracked as Jira ticket ${{ env.ISSUE_KEY }}.
+            Summary: ${{ env.SUMMARY }}
+
+            Fix brief from Antibody:
+            ${{ env.BRIEF }}
+
+            Do this:
+            1. Create a branch named "antibody/${{ env.ISSUE_KEY }}".
+            2. Make the smallest safe change in this repository that addresses the brief. Add or update tests.
+            3. Run the tests if a test script exists. Do not change CI config, secrets, or deploy settings.
+            4. Commit with message "${{ env.ISSUE_KEY }}: <short summary>" and push the branch.
+            5. Open a pull request with title "${{ env.ISSUE_KEY }}: ${{ env.SUMMARY }}" and a body that explains the change,
+               links the Jira ticket key, and lists how to verify. Do NOT merge it: a human must review and approve.
+            If you cannot make a safe change, open no PR and explain why in the job summary.
