@@ -28,6 +28,7 @@ jobs:
       ISSUE_KEY: ${{ github.event.client_payload.issue_key || inputs.issue_key }}
       SUMMARY: ${{ github.event.client_payload.summary || inputs.summary }}
       BRIEF: ${{ github.event.client_payload.brief || inputs.brief }}
+      CLAUDE_MODEL: claude-sonnet-5-5   # good at small fixes and cheaper per run; switch to claude-opus-5-5 if you prefer
     steps:
       - name: Validate ticket key
         run: |
@@ -37,11 +38,34 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Fail in seconds with a readable reason (no credit, revoked key, no model access)
+      # instead of an opaque "is_error: true" from the Claude step. Costs one output token.
+      - name: Check the Anthropic API key
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          [ -n "$ANTHROPIC_API_KEY" ] || { echo "::error::ANTHROPIC_API_KEY secret is not set"; exit 1; }
+          body=$(jq -n --arg m "$CLAUDE_MODEL" '{model:$m, max_tokens:1, messages:[{role:"user", content:"ping"}]}')
+          code=$(curl -sS -o resp.json -w '%{http_code}' https://api.anthropic.com/v1/messages \
+            -H "x-api-key: $ANTHROPIC_API_KEY" -H 'anthropic-version: 2023-06-01' -H 'content-type: application/json' -d "$body")
+          if [ "$code" != "200" ]; then
+            msg=$(jq -r '.error.message // "unknown error"' resp.json 2>/dev/null || echo "unreadable response")
+            echo "::error::Anthropic API rejected the request (HTTP $code): $msg"
+            printf '### Autofix blocked before Claude ran\nAnthropic API (HTTP %s): %s\n' "$code" "$msg" >> "$GITHUB_STEP_SUMMARY"
+            rm -f resp.json; exit 1
+          fi
+          rm -f resp.json; echo "Anthropic API key OK ($CLAUDE_MODEL)"
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22   # so Claude can run `npm test` on the same Node as CI
+
       - name: Claude Code writes the fix and opens a PR
         uses: anthropics/claude-code-action@f3b070c88125d33dbae5653df5f143101d4ea9dc # v1.0.276
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           claude_args: >-
+            --model ${{ env.CLAUDE_MODEL }}
             --max-turns 40
             --allowedTools "Read,Edit,Write,Glob,Grep,Bash(git checkout:*),Bash(git switch:*),Bash(git add:*),Bash(git commit:*),Bash(git push:*),Bash(git status),Bash(git diff:*),Bash(npm test:*),Bash(npm ci),Bash(gh pr create:*)"
           prompt: |
