@@ -1,6 +1,6 @@
 # payments-api-demo
 
-A small, **synthetic** payments service for the [Antibody](https://github.com/Ro-shni/Antibody) demo (Codegeist 2026). No real company code or data.
+A small, **synthetic** payments service for the [Antibody](https://github.com/Ro-shni/Antibody). No real company code or data.
 
 It has a known reliability bug: `src/gateway.js` calls the card provider with **no timeout** and **retries immediately**, so a slow provider pushes p99 latency past 2s (alert `PaymentsHighLatency`). That's the incident Antibody keeps seeing.
 
