@@ -25,3 +25,60 @@ test('rejects invalid orders before calling the provider', async () => {
   const provider = { authorize: async () => assert.fail('provider must not be called') };
   await assert.rejects(authorizePayment({ id: 'x', amountCents: 0 }, provider), TypeError);
 });
+
+// ANTIBODY-9: timeouts, bounded retries and a circuit breaker.
+import { CircuitOpenError, createGateway, ProviderTimeoutError } from '../src/gateway.js';
+
+const fast = { timeoutMs: 30, backoffMs: 1 };
+const hang = { authorize: () => new Promise(() => {}) };
+const failing = { authorize: async () => { throw new Error('provider error'); } };
+
+test('times out a slow provider instead of waiting for it', async () => {
+  const started = Date.now();
+  await assert.rejects(authorizePayment(order, hang, { ...fast, maxAttempts: 1 }), (e) => e.cause instanceof ProviderTimeoutError);
+  assert.ok(Date.now() - started < 500, 'must give up quickly');
+});
+
+test('retries at most twice by default', async () => {
+  let calls = 0;
+  const provider = { authorize: async () => { calls += 1; throw new Error('provider error'); } };
+  await assert.rejects(authorizePayment(order, provider, { backoffMs: 1 }), /after 2 attempts/);
+  assert.equal(calls, 2);
+});
+
+test('opens the breaker after repeated failures, fails fast, and reports it', async () => {
+  let calls = 0;
+  const states = [];
+  const provider = { authorize: async () => { calls += 1; throw new Error('provider error'); } };
+  const gw = createGateway(provider, { ...fast, failureThreshold: 3, onBreakerChange: (s) => states.push(s) });
+  await assert.rejects(gw.authorize(order));                    // 2 failures
+  await assert.rejects(gw.authorize(order), CircuitOpenError);  // 3rd failure opens it
+  assert.equal(gw.breakerState(), 'open');
+  const before = calls;
+  await assert.rejects(gw.authorize(order), CircuitOpenError);  // fails fast
+  assert.equal(calls, before, 'an open breaker must not call the provider');
+  assert.deepEqual(states, ['open']);
+});
+
+test('half-opens after the reset window and closes on a successful trial call', async () => {
+  let t = 0;
+  let healthy = false;
+  const states = [];
+  const provider = { authorize: async (o) => { if (!healthy) throw new Error('down'); return { approved: true, reference: `auth-${o.id}` }; } };
+  const gw = createGateway(provider, { ...fast, failureThreshold: 2, resetAfterMs: 1000, now: () => t, onBreakerChange: (s) => states.push(s) });
+  await assert.rejects(gw.authorize(order), CircuitOpenError);
+  t = 1500;
+  healthy = true;
+  assert.equal((await gw.authorize(order)).approved, true);
+  assert.equal(gw.breakerState(), 'closed');
+  assert.deepEqual(states, ['open', 'half-open', 'closed']);
+});
+
+test('a failed trial call re-opens the breaker', async () => {
+  let t = 0;
+  const gw = createGateway(failing, { ...fast, failureThreshold: 2, resetAfterMs: 1000, now: () => t });
+  await assert.rejects(gw.authorize(order), CircuitOpenError);
+  t = 1500;
+  await assert.rejects(gw.authorize(order), CircuitOpenError);
+  assert.equal(gw.breakerState(), 'open');
+});

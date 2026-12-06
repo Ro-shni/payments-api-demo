@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { authorizePayment } from './gateway.js';
+import { CircuitOpenError, createGateway } from './gateway.js';
 
 // A stand-in provider so the service runs locally: usually fast, sometimes very slow.
 const demoProvider = {
@@ -9,6 +9,12 @@ const demoProvider = {
     return { approved: true, reference: `auth-${order.id}` };
   },
 };
+
+// One gateway per process, so the circuit breaker sees every request.
+// Breaker changes are logged as structured events; alert on event=payment_breaker state=open.
+const gateway = createGateway(demoProvider, {
+  onBreakerChange: (state) => process.stderr.write(`${JSON.stringify({ event: 'payment_breaker', state, at: new Date().toISOString() })}\n`),
+});
 
 const readJson = async (req) => {
   let body = '';
@@ -27,9 +33,14 @@ export const server = createServer(async (req, res) => {
   if (req.method === 'POST' && req.url === '/payments') {
     try {
       const order = await readJson(req);
-      const result = await authorizePayment(order, demoProvider);
+      const result = await gateway.authorize(order);
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(result));
     } catch (error) {
+      if (error instanceof CircuitOpenError) {
+        // Fallback: fail fast and tell the client to retry later instead of queueing behind a slow provider.
+        res.writeHead(503, { 'content-type': 'application/json', 'retry-after': '10' }).end(JSON.stringify({ error: 'payment provider unavailable, retry later' }));
+        return;
+      }
       const status = error instanceof TypeError || error instanceof SyntaxError ? 400 : 502;
       res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify({ error: status === 400 ? 'bad request' : 'payment provider unavailable' }));
     }
