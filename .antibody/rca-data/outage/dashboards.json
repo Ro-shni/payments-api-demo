@@ -1,0 +1,20 @@
+{
+ "panels": [
+  {
+   "title": "payments-api: latency p50/p99",
+   "url": "https://grafana.example.com/d/payments-api-red/payments-api?viewPanel=2"
+  },
+  {
+   "title": "payments-api: provider calls per payment",
+   "url": "https://grafana.example.com/d/payments-api-red/payments-api?viewPanel=5"
+  },
+  {
+   "title": "card provider: error ratio (provider side)",
+   "url": "https://grafana.example.com/d/card-provider/card-provider?viewPanel=1"
+  },
+  {
+   "title": "payments-api: circuit breaker state",
+   "url": "https://grafana.example.com/d/payments-api-red/payments-api?viewPanel=7"
+  }
+ ]
+}

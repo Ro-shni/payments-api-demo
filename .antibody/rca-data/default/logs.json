@@ -1,0 +1,103 @@
+{
+ "hits": [
+  {
+   "offsetMin": -55,
+   "level": "warn",
+   "message": "provider timeout after 800ms",
+   "fields": {
+    "attempt": 1,
+    "order": "ord-1041"
+   }
+  },
+  {
+   "offsetMin": -50,
+   "level": "info",
+   "message": "payment authorized",
+   "fields": {
+    "attempts": 1,
+    "order": "ord-1052"
+   }
+  },
+  {
+   "offsetMin": -42,
+   "level": "info",
+   "message": "gateway config loaded",
+   "fields": {
+    "version": "1.5.0",
+    "maxAttempts": 5,
+    "backoffMs": 0,
+    "timeoutMs": 3000
+   }
+  },
+  {
+   "offsetMin": -38,
+   "level": "warn",
+   "message": "provider timeout after 3000ms, retrying immediately",
+   "fields": {
+    "attempt": 3,
+    "backoffMs": 0,
+    "order": "ord-1107"
+   }
+  },
+  {
+   "offsetMin": -33,
+   "level": "warn",
+   "message": "provider timeout after 3000ms, retrying immediately",
+   "fields": {
+    "attempt": 5,
+    "backoffMs": 0,
+    "order": "ord-1133"
+   }
+  },
+  {
+   "offsetMin": -31,
+   "level": "error",
+   "message": "payment_breaker state=open",
+   "fields": {
+    "failures": 5
+   }
+  },
+  {
+   "offsetMin": -21,
+   "level": "warn",
+   "message": "payment_breaker state=half-open",
+   "fields": {}
+  },
+  {
+   "offsetMin": -21,
+   "level": "error",
+   "message": "payment_breaker state=open",
+   "fields": {
+    "failures": 6,
+    "note": "probe hit a 5-attempt retry chain"
+   }
+  },
+  {
+   "offsetMin": -12,
+   "level": "warn",
+   "message": "provider timeout after 3000ms, retrying immediately",
+   "fields": {
+    "attempt": 4,
+    "backoffMs": 0,
+    "order": "ord-1201"
+   }
+  },
+  {
+   "offsetMin": -6,
+   "level": "error",
+   "message": "request took 14.8s (5 attempts x 3000ms)",
+   "fields": {
+    "order": "ord-1222",
+    "status": 502
+   }
+  },
+  {
+   "offsetMin": -2,
+   "level": "info",
+   "message": "card-provider status page: all systems operational",
+   "fields": {
+    "source": "statuspage"
+   }
+  }
+ ]
+}
