@@ -39,11 +39,20 @@ test('times out a slow provider instead of waiting for it', async () => {
   assert.ok(Date.now() - started < 500, 'must give up quickly');
 });
 
-test('retries up to five times by default', async () => {
+test('retries up to two times by default with backoff', async () => {
   let calls = 0;
-  const provider = { authorize: async () => { calls += 1; throw new Error('provider error'); } };
-  await assert.rejects(authorizePayment(order, provider, { backoffMs: 1, failureThreshold: 10 }), /after 5 attempts/);
-  assert.equal(calls, 5);
+  const times = [];
+  const provider = { authorize: async () => { calls += 1; times.push(Date.now()); throw new Error('provider error'); } };
+  await assert.rejects(authorizePayment(order, provider, { failureThreshold: 10 }), /after 2 attempts/);
+  assert.equal(calls, 2);
+  assert.ok(times[1] - times[0] >= 40, 'must back off between retries');
+});
+
+test('fails fast on a hanging provider under default settings', async () => {
+  const started = Date.now();
+  await assert.rejects(authorizePayment(order, hang, { failureThreshold: 10 }), (e) => e.cause instanceof ProviderTimeoutError);
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed < 2500, `must give up quickly, took ${elapsed}ms`);
 });
 
 test('opens the breaker after repeated failures, fails fast, and reports it', async () => {

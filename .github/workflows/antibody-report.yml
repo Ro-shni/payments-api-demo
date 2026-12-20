@@ -45,8 +45,8 @@ jobs:
       - name: Send to Antibody
         if: steps.pr.outputs.skip == 'false'
         env:
-          WEBHOOK_URL: ${{ secrets.ANTIBODY_WEBHOOK_URL }}
-          WEBHOOK_SECRET: ${{ secrets.ANTIBODY_WEBHOOK_SECRET }}
+          WEBHOOK_URL: ${{ secrets.ANTIBODY_WEBHOOK_URL_DEV || secrets.ANTIBODY_WEBHOOK_URL }}
+          WEBHOOK_SECRET: ${{ secrets.ANTIBODY_WEBHOOK_SECRET_DEV || secrets.ANTIBODY_WEBHOOK_SECRET }}
         run: |
           curl -sS --fail -X POST "$WEBHOOK_URL" \
             -H "Authorization: Bearer $WEBHOOK_SECRET" -H "Content-Type: application/json" \
