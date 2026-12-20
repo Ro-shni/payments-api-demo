@@ -39,18 +39,18 @@ test('times out a slow provider instead of waiting for it', async () => {
   assert.ok(Date.now() - started < 500, 'must give up quickly');
 });
 
-test('retries at most twice by default', async () => {
+test('retries up to five times by default', async () => {
   let calls = 0;
   const provider = { authorize: async () => { calls += 1; throw new Error('provider error'); } };
-  await assert.rejects(authorizePayment(order, provider, { backoffMs: 1 }), /after 2 attempts/);
-  assert.equal(calls, 2);
+  await assert.rejects(authorizePayment(order, provider, { backoffMs: 1, failureThreshold: 10 }), /after 5 attempts/);
+  assert.equal(calls, 5);
 });
 
 test('opens the breaker after repeated failures, fails fast, and reports it', async () => {
   let calls = 0;
   const states = [];
   const provider = { authorize: async () => { calls += 1; throw new Error('provider error'); } };
-  const gw = createGateway(provider, { ...fast, failureThreshold: 3, onBreakerChange: (s) => states.push(s) });
+  const gw = createGateway(provider, { ...fast, maxAttempts: 2, failureThreshold: 3, onBreakerChange: (s) => states.push(s) });
   await assert.rejects(gw.authorize(order));                    // 2 failures
   await assert.rejects(gw.authorize(order), CircuitOpenError);  // 3rd failure opens it
   assert.equal(gw.breakerState(), 'open');
