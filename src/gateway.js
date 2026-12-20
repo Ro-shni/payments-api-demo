@@ -10,9 +10,9 @@
 //   - the breaker reports when it opens so the service can alert on it.
 
 export const DEFAULTS = Object.freeze({
-  timeoutMs: 3000, // give the provider more time
-  maxAttempts: 5, // retry harder so fewer payments fail
-  backoffMs: 0, // retry straight away
+  timeoutMs: 800,
+  maxAttempts: 2,
+  backoffMs: 50,
   failureThreshold: 5,
   resetAfterMs: 10_000,
 });
