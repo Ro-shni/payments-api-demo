@@ -41,6 +41,9 @@ env:
   AUTOFIX_AGENT: ${{ vars.AUTOFIX_AGENT || 'claude' }}   # claude | opencode
   CLAUDE_MODEL: claude-sonnet-5-5   # good at small fixes and cheaper per run; switch to claude-opus-5-5 if you prefer
   OPENCODE_VERSION: 1.19.6          # exact; OpenCode calls the same model as anthropic/$CLAUDE_MODEL
+  # Optional repository variable for OpenCode, e.g. opencode-go/deepseek-v4.1-flash (secret OPENCODE_API_KEY).
+  # Unset keeps anthropic/$CLAUDE_MODEL.
+  OPENCODE_MODEL: ${{ vars.OPENCODE_MODEL || '' }}
   RCA_DIR: .antibody-rca            # run-only scratch, git-excluded
 
 jobs:
@@ -73,6 +76,7 @@ jobs:
       # Fail in seconds with a readable reason (no credit, revoked key, no model access)
       # instead of an opaque error from the agent step. Costs one output token.
       - name: Check the Anthropic API key
+        if: ${{ !(vars.AUTOFIX_AGENT == 'opencode' && vars.OPENCODE_MODEL != '' && !startsWith(vars.OPENCODE_MODEL, 'anthropic/')) }}
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
@@ -190,6 +194,7 @@ jobs:
         if: env.AUTOFIX_AGENT == 'opencode'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           OPENCODE_CONFIG: ${{ github.workspace }}/.antibody-rca/opencode.json
           OPENCODE_DISABLE_PROJECT_CONFIG: '1'
           OPENCODE_DISABLE_AUTOUPDATE: '1'
@@ -198,7 +203,7 @@ jobs:
         run: |
           bash .antibody/agent-config.sh opencode .antibody/opencode-rca.json "$RCA_DIR/mcp.json" > "$OPENCODE_CONFIG"
           status=0
-          timeout 900 "$OPENCODE" run --format json --model "anthropic/$CLAUDE_MODEL" --agent rca "$(cat "$RCA_DIR/prompt.md")" \
+          timeout 900 "$OPENCODE" run --format json --model "${OPENCODE_MODEL:-anthropic/$CLAUDE_MODEL}" --agent rca "$(cat "$RCA_DIR/prompt.md")" \
             > "$RCA_DIR/opencode.jsonl" || status=$?
           bash .antibody/opencode-result.sh < "$RCA_DIR/opencode.jsonl" > "$RCA_DIR/result.md"
           jq -Rrn 'inputs | fromjson? | select(type == "object" and .type == "error") | "::warning::OpenCode error: \(.error.data.message // .error.name // "unknown")"' < "$RCA_DIR/opencode.jsonl"
@@ -333,6 +338,7 @@ jobs:
         if: env.AUTOFIX_AGENT == 'opencode'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           OPENCODE_CONFIG: ${{ github.workspace }}/.antibody-rca/opencode.json
           OPENCODE_DISABLE_PROJECT_CONFIG: '1'
           OPENCODE_DISABLE_AUTOUPDATE: '1'
@@ -361,7 +367,7 @@ jobs:
           verified it. If you cannot make a safe change, change nothing and explain why.
           PROMPT
           status=0
-          timeout 1500 "$OPENCODE" run --format json --model "anthropic/$CLAUDE_MODEL" --agent fix "$(cat "$RCA_DIR/fix-prompt.md")" \
+          timeout 1500 "$OPENCODE" run --format json --model "${OPENCODE_MODEL:-anthropic/$CLAUDE_MODEL}" --agent fix "$(cat "$RCA_DIR/fix-prompt.md")" \
             > "$RCA_DIR/fix.jsonl" || status=$?
           bash .antibody/opencode-result.sh < "$RCA_DIR/fix.jsonl" > "$RCA_DIR/change.md"
           [ "$status" -eq 0 ] || { echo "::error::OpenCode exited with $status (124 means it timed out)"; exit "$status"; }
@@ -451,7 +457,7 @@ jobs:
             fi
             echo; echo "## Root-cause analysis"; echo; cat "$RUNNER_TEMP/rca/rca.md"
             echo; echo "Jira: $ISSUE_KEY"
-            echo; echo "Opened by the Antibody autofix workflow (OpenCode $OPENCODE_VERSION, $CLAUDE_MODEL). A human must review and merge."
+            echo; echo "Opened by the Antibody autofix workflow (OpenCode $OPENCODE_VERSION, ${OPENCODE_MODEL:-$CLAUDE_MODEL}). A human must review and merge."
           } > "$RUNNER_TEMP/body.md"
           GH_TOKEN="$PUSH_TOKEN" gh pr create --repo "$GITHUB_REPOSITORY" --base "$BASE" --head "$branch" \
             --title "$ISSUE_KEY: $SUMMARY" --body-file "$RUNNER_TEMP/body.md"
