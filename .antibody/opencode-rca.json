@@ -1,0 +1,24 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "autoupdate": false,
+  "agent": {
+    "rca": {
+      "description": "Read-only root-cause analysis before an Antibody fix",
+      "mode": "primary",
+      "steps": 20,
+      "permission": {
+        "*": "deny",
+        "read": {
+          "*": "allow",
+          ".git": "deny", ".git/*": "deny", "*/.git": "deny", "*/.git/*": "deny",
+          "*.env": "deny", "*.env.*": "deny"
+        },
+        "glob": "allow",
+        "grep": "allow",
+        "list": "allow",
+        "antibody-rca_*": "allow",
+        "external_directory": "deny"
+      }
+    }
+  }
+}
