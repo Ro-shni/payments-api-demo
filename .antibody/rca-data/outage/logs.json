@@ -1,0 +1,68 @@
+{
+ "hits": [
+  {
+   "offsetMin": -50,
+   "level": "info",
+   "message": "payment authorized",
+   "fields": {
+    "attempts": 1,
+    "order": "ord-2010"
+   }
+  },
+  {
+   "offsetMin": -34,
+   "level": "warn",
+   "message": "provider answered 503 Service Unavailable",
+   "fields": {
+    "attempt": 1,
+    "order": "ord-2033"
+   }
+  },
+  {
+   "offsetMin": -33,
+   "level": "warn",
+   "message": "provider timeout after 800ms, retrying after 50ms",
+   "fields": {
+    "attempt": 2,
+    "backoffMs": 50,
+    "order": "ord-2036"
+   }
+  },
+  {
+   "offsetMin": -30,
+   "level": "error",
+   "message": "payment_breaker state=open",
+   "fields": {
+    "failures": 5
+   }
+  },
+  {
+   "offsetMin": -29,
+   "level": "info",
+   "message": "serving 503 retry-after=10 while provider is unhealthy",
+   "fields": {}
+  },
+  {
+   "offsetMin": -20,
+   "level": "warn",
+   "message": "payment_breaker state=half-open",
+   "fields": {}
+  },
+  {
+   "offsetMin": -20,
+   "level": "error",
+   "message": "payment_breaker state=open",
+   "fields": {
+    "failures": 6
+   }
+  },
+  {
+   "offsetMin": -8,
+   "level": "warn",
+   "message": "card-provider status page: major outage, authorizations degraded in ap-south",
+   "fields": {
+    "source": "statuspage"
+   }
+  }
+ ]
+}

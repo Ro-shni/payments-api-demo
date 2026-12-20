@@ -1,0 +1,8 @@
+{
+  "service": "payments-api",
+  "fixtures": ".antibody/rca-data",
+  "metrics": { "backend": "fixture" },
+  "logs": { "backend": "fixture" },
+  "dashboards": { "backend": "fixture" },
+  "changes": { "backend": "fixture" }
+}

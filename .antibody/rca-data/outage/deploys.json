@@ -1,0 +1,10 @@
+{
+ "deploys": [
+  {
+   "offsetMin": -4320,
+   "version": "1.4.0",
+   "sha": "a64ff34",
+   "subject": "ANTIBODY-9: add timeouts and a circuit breaker on the payment provider"
+  }
+ ]
+}

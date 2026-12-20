@@ -1,6 +1,12 @@
 # .github/workflows/antibody-autofix.yml  (put this in the SERVICE repo, e.g. payments-api)
-# Claude Code writes the fix for an Antibody fix ticket and opens a PR. A human approves.
-# Triggered by Jira Automation (repository_dispatch) or by hand (workflow_dispatch).
+# For an Antibody fix ticket: Claude Code first runs a read-only root-cause analysis (RCA) on the service's
+# metrics, logs, dashboards and recent changes, then writes a fix and opens a PR only if the evidence shows a
+# code cause. A human approves. Triggered by Jira Automation (repository_dispatch) or by hand (workflow_dispatch).
+#
+# Needs in the repo: .antibody/antibody-rca-mcp.mjs and .antibody/rca.json (see docs/autofix/README.md),
+# .antibody/parse-rca.sh, and secrets ANTHROPIC_API_KEY (+ ANTIBODY_WEBHOOK_URL / ANTIBODY_WEBHOOK_SECRET to
+# report the verdict to Antibody). Optional: .antibody/rca-mcp.json with your own MCP servers (Prometheus,
+# Elasticsearch, Grafana, ...); they are added next to antibody-rca.
 name: antibody-autofix
 on:
   repository_dispatch:
@@ -10,6 +16,8 @@ on:
       issue_key: { description: 'Jira fix ticket key, e.g. ANTIBODY-8', required: true }
       summary: { description: 'Fix summary', required: true }
       brief: { description: 'Fix brief from Antibody (ticket description)', required: false }
+      alert_at: { description: 'Alert time (ISO, UTC); overrides the brief', required: false }
+      scenario: { description: 'Synthetic evidence set under .antibody/rca-data (demo only)', required: false, default: 'default' }
 
 permissions:
   contents: write
@@ -22,13 +30,19 @@ concurrency:
 
 jobs:
   fix:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    runs-on: ubuntu-latest   # use a self-hosted runner inside your network if your evidence endpoints are private
+    timeout-minutes: 40
     env:
       ISSUE_KEY: ${{ github.event.client_payload.issue_key || inputs.issue_key }}
       SUMMARY: ${{ github.event.client_payload.summary || inputs.summary }}
       BRIEF: ${{ github.event.client_payload.brief || inputs.brief }}
+      ALERT_AT_INPUT: ${{ github.event.client_payload.alert_at || inputs.alert_at }}
+      SCENARIO: ${{ github.event.client_payload.scenario || inputs.scenario || 'default' }}
       CLAUDE_MODEL: claude-sonnet-5-5   # good at small fixes and cheaper per run; switch to claude-opus-5-5 if you prefer
+      RCA_DIR: .antibody-rca            # run-only scratch (git-excluded): mcp.json, rca.md
+      # Tokens for real evidence backends, named by tokenEnv in .antibody/rca.json (the MCP server inherits them):
+      # RCA_PROMETHEUS_TOKEN: ${{ secrets.RCA_PROMETHEUS_TOKEN }}
+      # RCA_ES_API_KEY: ${{ secrets.RCA_ES_API_KEY }}
     steps:
       - name: Validate ticket key
         run: |
@@ -58,9 +72,94 @@ jobs:
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 22   # so Claude can run `npm test` on the same Node as CI
+          node-version: 22   # runs the RCA MCP server, and lets Claude run `npm test` on the same Node as CI
+
+      # The brief from Antibody carries "Service: <id>" and "Alert time (UTC): <iso>". Values are validated
+      # before they reach GITHUB_ENV, so ticket text can't inject environment variables.
+      - name: Prepare the RCA
+        run: |
+          [ -f .antibody/rca.json ] && [ -f .antibody/antibody-rca-mcp.mjs ] && [ -f .antibody/parse-rca.sh ] \
+            || { echo "::error::.antibody/rca.json, antibody-rca-mcp.mjs and parse-rca.sh are required (see Antibody docs/autofix/README.md)"; exit 1; }
+          service=$(printf '%s\n' "$BRIEF" | sed -nE 's/^Service: ([a-z0-9][a-z0-9._-]{0,127})[[:space:]]*$/\1/p' | head -1)
+          alert_at="$ALERT_AT_INPUT"
+          [ -n "$alert_at" ] || alert_at=$(printf '%s\n' "$BRIEF" | sed -nE 's/^Alert time \(UTC\): ([0-9T:.Z-]+)[[:space:]]*$/\1/p' | head -1)
+          if [[ ! "$alert_at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]{1,3})?)?Z$ ]] || ! date -u -d "$alert_at" >/dev/null 2>&1; then
+            echo "::warning::No valid alert time in the brief; the RCA cannot place its window and will likely be inconclusive."
+            alert_at=""
+          fi
+          [[ "$SCENARIO" =~ ^[a-z0-9][a-z0-9-]{0,40}$ ]] || { echo "::error::bad scenario name"; exit 1; }
+          { echo "SERVICE=$service"; echo "ALERT_AT=$alert_at"; } >> "$GITHUB_ENV"
+          mkdir -p "$RCA_DIR"; echo "$RCA_DIR/" >> .git/info/exclude
+          jq -n --arg at "$alert_at" --arg sc "$SCENARIO" --arg root "$GITHUB_WORKSPACE" \
+            '{mcpServers: {"antibody-rca": {command: "node", args: [($root + "/.antibody/antibody-rca-mcp.mjs")], env: {ALERT_AT: $at, ANTIBODY_RCA_SCENARIO: $sc, ANTIBODY_RCA_ROOT: $root}}}}' \
+            > "$RCA_DIR/base.json"
+          if [ -f .antibody/rca-mcp.json ]; then jq -s '.[0] * .[1]' "$RCA_DIR/base.json" .antibody/rca-mcp.json > "$RCA_DIR/mcp.json"; else cp "$RCA_DIR/base.json" "$RCA_DIR/mcp.json"; fi
+          echo "RCA for service=${service:-unknown} alert_at=${alert_at:-unknown} scenario=$SCENARIO"
+
+      # Read-only: MCP evidence tools, file reads and git history. No edits, no pushes, no other shell.
+      - name: Claude Code investigates (read-only RCA)
+        id: rca
+        uses: anthropics/claude-code-action@f3b070c88125d33dbae5653df5f143101d4ea9dc # v1.0.276
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_args: >-
+            --model ${{ env.CLAUDE_MODEL }}
+            --max-turns 20
+            --mcp-config ${{ github.workspace }}/.antibody-rca/mcp.json
+            --allowedTools "mcp__antibody-rca__query_metrics,mcp__antibody-rca__search_logs,mcp__antibody-rca__get_dashboard,mcp__antibody-rca__recent_changes,Read,Glob,Grep,Bash(git log:*),Bash(git show:*)"
+            --disallowedTools "Edit,Write,NotebookEdit"
+          prompt: |
+            You are the on-call engineer doing a root-cause analysis (RCA) for Jira fix ticket ${{ env.ISSUE_KEY }}
+            BEFORE anyone writes code. You can only read: you cannot and must not change files.
+            Service: ${{ env.SERVICE }}. Alert time (UTC): ${{ env.ALERT_AT }}.
+            Ticket summary: ${{ env.SUMMARY }}
+
+            Fix brief from Antibody (a starting hypothesis, not a fact):
+            ${{ env.BRIEF }}
+
+            Investigate with the antibody-rca tools (and any other MCP evidence tools you have):
+            1. recent_changes: what was deployed before the alert? Read each change with `git show <sha>`.
+            2. query_metrics: latency, error ratios, upstream/provider health, calls per request; compare before vs after.
+            3. search_logs: errors, retries, timeouts, breaker or config messages around the alert.
+            4. get_dashboard: list the panels a human should open.
+            5. Read the code paths involved. Separate what the evidence shows from what you infer.
+
+            Then reply with ONLY this report in Markdown:
+            ## RCA for ${{ env.ISSUE_KEY }}
+            **Symptom:** ...
+            **Timeline (UTC):** bullet list, each item citing the tool result it came from
+            **Evidence:** bullet list of the decisive numbers and log lines, each with its source
+            **Root cause:** ...
+            **Ruled out:** hypotheses the evidence contradicts (including the brief's, if wrong)
+            **Recommended change:** the smallest code change that removes the cause, or "none" with why
+            **Dashboards:** links
+            SUMMARY: one sentence, at most 300 characters
+            VERDICT: code_fix | no_code_fix | inconclusive
+            Choose code_fix only if the evidence ties the incident to code or config in THIS repository.
+            Choose no_code_fix if the cause is outside it (dependency outage, capacity, traffic) and the code behaved as designed.
+            Choose inconclusive if the evidence is missing or contradictory. Never guess.
+
+      - name: Read the RCA verdict
+        id: verdict
+        if: always() && steps.rca.outcome != 'skipped'
+        env:
+          EXEC_FILE: ${{ steps.rca.outputs.execution_file }}
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::The read-only RCA step changed files; refusing to continue."; git status --porcelain; exit 1
+          fi
+          report=""
+          [ -f "$EXEC_FILE" ] && report=$(jq -r '[.[] | select(.type == "result")] | last | .result // ""' "$EXEC_FILE")
+          [ -n "$report" ] || report=$'RCA did not produce a report.\nVERDICT: inconclusive'
+          printf '%s\n' "$report" > "$RCA_DIR/rca.md"
+          verdict=$(bash .antibody/parse-rca.sh verdict < "$RCA_DIR/rca.md")
+          summary=$(bash .antibody/parse-rca.sh summary < "$RCA_DIR/rca.md")
+          echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+          { echo 'summary<<RCA_EOF'; echo "${summary:-RCA verdict: $verdict}"; echo 'RCA_EOF'; } >> "$GITHUB_OUTPUT"
+          { echo "### Antibody RCA: \`$verdict\`"; echo; cat "$RCA_DIR/rca.md"; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Claude Code writes the fix and opens a PR
+        if: steps.verdict.outputs.verdict == 'code_fix'
         uses: anthropics/claude-code-action@f3b070c88125d33dbae5653df5f143101d4ea9dc # v1.0.276
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -75,11 +174,33 @@ jobs:
             Fix brief from Antibody:
             ${{ env.BRIEF }}
 
+            A root-cause analysis was done first from real evidence. Read it: ${{ env.RCA_DIR }}/rca.md
+            Where the RCA and the brief disagree, follow the RCA: fix the root cause it found.
+
             Do this:
             1. Create a branch named "antibody/${{ env.ISSUE_KEY }}".
-            2. Make the smallest safe change in this repository that addresses the brief. Add or update tests.
-            3. Run the tests if a test script exists. Do not change CI config, secrets, or deploy settings.
+            2. Make the smallest safe change in this repository that removes the root cause. Add or update a test
+               that would have caught it.
+            3. Run the tests if a test script exists. Do not change CI config, secrets, deploy settings or .antibody/.
+               Never `git add` the ${{ env.RCA_DIR }} directory.
             4. Commit with message "${{ env.ISSUE_KEY }}: <short summary>" and push the branch.
-            5. Open a pull request with title "${{ env.ISSUE_KEY }}: ${{ env.SUMMARY }}" and a body that explains the change,
-               links the Jira ticket key, and lists how to verify. Do NOT merge it: a human must review and approve.
+            5. Open a pull request with title "${{ env.ISSUE_KEY }}: ${{ env.SUMMARY }}". In the body: what changed and why,
+               then the full RCA from ${{ env.RCA_DIR }}/rca.md under a "Root-cause analysis" heading, the Jira ticket key,
+               and how to verify. Do NOT merge it: a human must review and approve.
             If you cannot make a safe change, open no PR and explain why in the job summary.
+
+      - name: Report the RCA to Antibody
+        if: always() && steps.verdict.outputs.verdict != ''
+        env:
+          WEBHOOK_URL: ${{ secrets.ANTIBODY_WEBHOOK_URL }}
+          WEBHOOK_SECRET: ${{ secrets.ANTIBODY_WEBHOOK_SECRET }}
+          VERDICT: ${{ steps.verdict.outputs.verdict }}
+          RCA_SUMMARY: ${{ steps.verdict.outputs.summary }}
+        run: |
+          if [ -z "$WEBHOOK_URL" ] || [ -z "$WEBHOOK_SECRET" ]; then echo "Antibody webhook secrets not set; skipping report."; exit 0; fi
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          jq -n --arg key "$ISSUE_KEY" --arg v "$VERDICT" --arg s "$RCA_SUMMARY" --arg u "$run_url" \
+            '{kind:"rca", issueKey:$key, verdict:$v, summary:($s[0:300]), runUrl:$u}' > "$RCA_DIR/report.json"
+          curl -sS --fail -X POST "$WEBHOOK_URL" \
+            -H "Authorization: Bearer $WEBHOOK_SECRET" -H "Content-Type: application/json" \
+            --data @"$RCA_DIR/report.json"
