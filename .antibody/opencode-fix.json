@@ -1,0 +1,55 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "autoupdate": false,
+  "agent": {
+    "fix": {
+      "description": "Writes the smallest fix for an Antibody ticket and runs the tests; the workflow applies its patch and opens the PR",
+      "mode": "primary",
+      "steps": 40,
+      "permission": {
+        "*": "deny",
+        "read": {
+          "*": "allow",
+          ".git": "deny",
+          ".git/*": "deny",
+          "*/.git": "deny",
+          "*/.git/*": "deny",
+          "*.env": "deny",
+          "*.env.*": "deny"
+        },
+        "glob": "allow",
+        "grep": "allow",
+        "list": "allow",
+        "todowrite": "allow",
+        "edit": {
+          "*": "allow",
+          ".git": "deny",
+          ".git/*": "deny",
+          "*/.git": "deny",
+          "*/.git/*": "deny",
+          ".github/*": "deny",
+          "*/.github/*": "deny",
+          ".antibody/*": "deny",
+          "*/.antibody/*": "deny",
+          ".antibody-rca/*": "deny",
+          "*/.antibody-rca/*": "deny",
+          ".husky/*": "deny",
+          "*/.husky/*": "deny",
+          ".npmrc": "deny",
+          "*/.npmrc": "deny",
+          ".gitattributes": "deny",
+          "*/.gitattributes": "deny",
+          ".gitmodules": "deny",
+          "*/.gitmodules": "deny"
+        },
+        "bash": {
+          "*": "deny",
+          "npm test": "allow",
+          "npm test *": "allow",
+          "npm ci": "allow"
+        },
+        "external_directory": "deny"
+      }
+    }
+  }
+}
