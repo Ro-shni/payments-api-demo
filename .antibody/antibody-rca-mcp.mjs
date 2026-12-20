@@ -8,6 +8,7 @@
 //   logs:       fixture | elasticsearch  (POST /<index>/_search, read-only)
 //   dashboards: fixture | grafana        (links only, no API calls)
 //   changes:    fixture | git            (deploy records, or commits on HEAD in the window via git log)
+// show_change reads one commit with git show (fixed arguments), so the RCA step needs no shell access.
 // Fixture data is synthetic and uses minute offsets from the alert time, so it lines up with any incident.
 //
 // Env: ALERT_AT (ISO time of the alert, required for time-window tools), ANTIBODY_RCA_ROOT (repository root,
@@ -56,6 +57,11 @@ const TOOLS = [
     name: 'get_dashboard',
     description: "The service's dashboard panels, with links scoped to the incident window (Grafana).",
     inputSchema: { type: 'object', properties: { service: { type: 'string' } }, required: [] },
+  },
+  {
+    name: 'show_change',
+    description: 'One commit from this repository: subject, files changed and the patch (git show, read-only). Use the sha from recent_changes.',
+    inputSchema: { type: 'object', properties: { sha: { type: 'string', description: '7-40 hex characters' } }, required: ['sha'] },
   },
   {
     name: 'recent_changes',
@@ -224,7 +230,20 @@ const recentChanges = async (args, ctx) => {
   };
 };
 
-const HANDLERS = { query_metrics: queryMetrics, search_logs: searchLogs, get_dashboard: getDashboard, recent_changes: recentChanges };
+const MAX_PATCH = 15_000;
+
+/** git show with fixed arguments: the sha is validated and no option can be injected (so no --output). */
+const showChange = async (args, ctx) => {
+  const sha = String(args.sha ?? '').trim().toLowerCase();
+  if (!/^[0-9a-f]{7,40}$/.test(sha)) throw new Error('sha must be 7-40 hex characters');
+  const out = await new Promise((ok, ko) =>
+    execFile('git', ['show', '--no-ext-diff', '--no-color', '--stat', '--patch', '--format=commit %H%nAuthor date: %aI%nSubject: %s%n', sha, '--'],
+      { cwd: ctx.config.root, maxBuffer: 4 * 1024 * 1024 }, (e, so) => (e ? ko(new Error(`git show ${sha} failed`)) : ok(String(so)))),
+  );
+  return out.length > MAX_PATCH ? `${out.slice(0, MAX_PATCH)}\n…(patch truncated)` : out;
+};
+
+const HANDLERS = { query_metrics: queryMetrics, search_logs: searchLogs, get_dashboard: getDashboard, show_change: showChange, recent_changes: recentChanges };
 
 // ---------- JSON-RPC ----------
 
@@ -235,9 +254,10 @@ const text = (value) => {
 
 /** Handle one JSON-RPC message. Returns the response, or null for notifications. */
 export const handleRequest = async (msg, ctx) => {
-  const reply = (result) => ({ jsonrpc: '2.0', id: msg.id, result });
-  const fail = (code, message) => ({ jsonrpc: '2.0', id: msg.id ?? null, error: { code, message } });
-  if (!msg || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') return fail(-32600, 'invalid request');
+  const id = msg !== null && typeof msg === 'object' ? msg.id : undefined;
+  const reply = (result) => ({ jsonrpc: '2.0', id, result });
+  const fail = (code, message) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } });
+  if (!msg || typeof msg !== 'object' || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') return fail(-32600, 'invalid request');
   if (msg.id === undefined) return null; // notification (e.g. notifications/initialized)
   switch (msg.method) {
     case 'initialize':
