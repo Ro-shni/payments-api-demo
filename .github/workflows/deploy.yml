@@ -39,8 +39,8 @@ jobs:
       - name: Tell Antibody what shipped
         env:
           PREV_SHA: ${{ github.event.before }}
-          WEBHOOK_URL: ${{ secrets.ANTIBODY_WEBHOOK_URL }}
-          WEBHOOK_SECRET: ${{ secrets.ANTIBODY_WEBHOOK_SECRET }}
+          WEBHOOK_URL: ${{ secrets.ANTIBODY_WEBHOOK_URL_DEV || secrets.ANTIBODY_WEBHOOK_URL }}
+          WEBHOOK_SECRET: ${{ secrets.ANTIBODY_WEBHOOK_SECRET_DEV || secrets.ANTIBODY_WEBHOOK_SECRET }}
         run: |
           if git cat-file -e "${PREV_SHA}^{commit}" 2>/dev/null; then range="${PREV_SHA}..${GITHUB_SHA}"; else range="${GITHUB_SHA}"; fi
           keys=$(git log --format='%s %b' "$range" | grep -oE '[A-Z][A-Z0-9_]+-[0-9]+' | sort -u | jq -R . | jq -s .)

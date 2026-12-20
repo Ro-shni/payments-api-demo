@@ -472,8 +472,8 @@ jobs:
     steps:
       - name: Report the RCA to Antibody
         env:
-          WEBHOOK_URL: ${{ secrets.ANTIBODY_WEBHOOK_URL }}
-          WEBHOOK_SECRET: ${{ secrets.ANTIBODY_WEBHOOK_SECRET }}
+          WEBHOOK_URL: ${{ secrets.ANTIBODY_WEBHOOK_URL_DEV || secrets.ANTIBODY_WEBHOOK_URL }}
+          WEBHOOK_SECRET: ${{ secrets.ANTIBODY_WEBHOOK_SECRET_DEV || secrets.ANTIBODY_WEBHOOK_SECRET }}
           VERDICT: ${{ needs.rca.outputs.verdict }}
           RCA_SUMMARY: ${{ needs.rca.outputs.summary }}
         run: |
